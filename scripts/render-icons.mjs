@@ -3,7 +3,7 @@ import { readFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 
 const root = process.cwd();
-const logoBuffer = await readFile(path.join(root, "public/regieren-logo.jpg"));
+const logoBuffer = await readFile(path.join(root, "public/regieren-app-icon.svg"));
 
 await mkdir(path.join(root, "public/icons"), { recursive: true });
 for (const size of [180, 192, 512]) {

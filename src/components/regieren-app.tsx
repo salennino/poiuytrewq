@@ -239,7 +239,7 @@ export function RegierenApp({ bootstrap }: { bootstrap: BootstrapData }) {
 
   const sendNotification = useCallback((title: string, body: string) => {
     try {
-      if (typeof Notification !== "undefined" && Notification.permission === "granted") new Notification(title, { body, icon: "/regieren-mark.svg" });
+      if (typeof Notification !== "undefined" && Notification.permission === "granted") new Notification(title, { body, icon: "/regieren-logo.jpg" });
       const nativeWindow = window as unknown as { RegierenNative?: { notify?: (title: string, body: string) => void } };
       nativeWindow.RegierenNative?.notify?.(title, body);
     } catch { /* notifications are optional */ }

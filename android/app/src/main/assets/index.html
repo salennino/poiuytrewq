@@ -8,15 +8,55 @@
 </style>
 </head>
 <body>
-<div id="setup" class="setup"><div class="setup-card"><img src="regieren-logo.jpg" alt="Regieren"><h2>Set up Regieren</h2><p>Your chat connection is saved only on this device.</p><input id="endpoint" value="http://127.0.0.1:31415/v1" placeholder="FreeLLMAPI endpoint"><input id="key" type="password" placeholder="FreeLLMAPI API key"><input id="openrouter" type="password" placeholder="OpenRouter API key (optional)"><button id="save" class="new">Save and start</button></div></div>
+<div id="setup" class="setup"><div class="setup-card"><img src="regieren-logo.jpg" alt="Regieren"><h2>Welcome to Regieren</h2><p>Your workspace is ready. Preferences and conversations are saved locally on this device.</p><input id="name" maxlength="60" placeholder="Display name (optional)"><button id="save" class="new">Start chatting</button></div></div>
 <div class="app"><aside class="side"><div class="brand"><img src="regieren-logo.jpg" alt="">REGIEREN</div><button id="newSession" class="new">+ New session</button></aside><main class="main"><header class="top"><strong>Regieren Chat</strong><button id="settings" class="new" style="width:44px;margin:0">⚙</button></header><div id="chat" class="chat"><div class="empty"><img src="regieren-logo.jpg" alt="Regieren"><h1>Think it through.</h1><p>Send a message to start.</p></div></div><form id="form" class="composer"><textarea id="prompt" rows="1" placeholder="Ask Regieren..."></textarea><button class="send" type="submit">↑</button></form></main></div>
 <script>
-const setup=document.querySelector('#setup'),endpoint=document.querySelector('#endpoint'),key=document.querySelector('#key'),openrouter=document.querySelector('#openrouter'),chat=document.querySelector('#chat'),prompt=document.querySelector('#prompt');
-endpoint.value=localStorage.getItem('regieren-endpoint')||endpoint.value; key.value=localStorage.getItem('regieren-key')||''; openrouter.value=localStorage.getItem('regieren-openrouter-key')||'';
+const setup=document.querySelector('#setup'),nameInput=document.querySelector('#name'),chat=document.querySelector('#chat'),prompt=document.querySelector('#prompt');
 if(localStorage.getItem('regieren-setup-v3')) setup.classList.add('hidden');
-document.querySelector('#save').onclick=()=>{localStorage.setItem('regieren-endpoint',endpoint.value.replace(/\/$/,''));localStorage.setItem('regieren-key',key.value);localStorage.setItem('regieren-openrouter-key',openrouter.value);localStorage.setItem('regieren-setup-v3','complete');setup.classList.add('hidden')};
-document.querySelector('#settings').onclick=()=>setup.classList.remove('hidden');document.querySelector('#newSession').onclick=()=>{chat.innerHTML='<div class="empty"><img src="regieren-logo.jpg"><h1>Think it through.</h1><p>Send a message to start.</p></div>'};
-async function send(e){e.preventPreventDefault?.();e.preventDefault();const text=prompt.value.trim();if(!text)return;const old=chat.querySelector('.empty');if(old)old.remove();const u=document.createElement('div');u.className='message user';u.textContent=text;chat.append(u);prompt.value='';const a=document.createElement('div');a.className='message';a.textContent='Thinking...';chat.append(a);chat.scrollTop=chat.scrollHeight;try{const ep=(localStorage.getItem('regieren-endpoint')||'http://127.0.0.1:31415/v1').replace(/\/$/,'');const response=await fetch(ep+'/chat/completions',{method:'POST',headers:{'Content-Type':'application/json','Authorization:'Bearer '+(localStorage.getItem('regieren-key')||'')},body:JSON.stringify({model:'auto',messages:[{role:'user',content:text}],stream:false})});const data=await response.json();if(!response.ok)throw new Error(data.error?.message||data.error||('HTTP '+response.status));a.textContent=data.choices?.[0]?.message?.content||'No response';}catch(err){a.textContent='Could not send: '+(err.message||err)}}
+document.querySelector('#save').onclick=()=>{if(nameInput.value.trim())localStorage.setItem('regieren-name',nameInput.value.trim());localStorage.setItem('regieren-setup-v3','complete');setup.classList.add('hidden')};
+document.querySelector('#settings').onclick=()=>{};
+document.querySelector('#newSession').onclick=()=>{chat.innerHTML='<div class="empty"><img src="regieren-logo.jpg"><h1>Think it through.</h1><p>Send a message to start.</p></div>'};
+async function send(e) {
+  e.preventDefault();
+  const text = prompt.value.trim();
+  if (!text) return;
+  const old = chat.querySelector('.empty');
+  if (old) old.remove();
+  const userMessage = document.createElement('div');
+  userMessage.className = 'message user';
+  userMessage.textContent = text;
+  chat.append(userMessage);
+  prompt.value = '';
+  const assistantMessage = document.createElement('div');
+  assistantMessage.className = 'message';
+  assistantMessage.textContent = 'Thinking...';
+  chat.append(assistantMessage);
+  chat.scrollTop = chat.scrollHeight;
+  try {
+    const endpoint = (localStorage.getItem('regieren-endpoint') || 'http://127.0.0.1:31415/v1').replace(/\/$/, '');
+    const freeLlmKey = localStorage.getItem('regieren-key') || '';
+    const openRouterKey = localStorage.getItem('regieren-openrouter-key') || '';
+    let response;
+    if (openRouterKey) {
+      response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + openRouterKey },
+        body: JSON.stringify({ model: 'openrouter/auto', messages: [{ role: 'user', content: text }], stream: false })
+      });
+    } else {
+      response = await fetch(endpoint + '/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + freeLlmKey },
+        body: JSON.stringify({ model: 'auto', messages: [{ role: 'user', content: text }], stream: false })
+      });
+    }
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error?.message || data.error || ('HTTP ' + response.status));
+    assistantMessage.textContent = data.choices?.[0]?.message?.content || 'No response';
+  } catch (error) {
+    assistantMessage.textContent = 'Could not send: ' + (error.message || error);
+  }
+}
 document.querySelector('#form').addEventListener('submit',send);prompt.addEventListener('keydown',ev=>{if(ev.key==='Enter'&&!ev.shiftKey){ev.preventDefault();document.querySelector('#form').requestSubmit()}});
 if(typeof Notification!=='undefined'&&Notification.permission==='default')Notification.requestPermission();
 </script>
