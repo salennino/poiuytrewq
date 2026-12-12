@@ -1,8 +1,9 @@
 <resources>
-    <string name="app_name">Regienen AI</string>
-    <string name="loading">Loading Regienen AI...</string>
+    <string name="app_name">Regieren</string>
+    <string name="loading">Loading Regieren...</string>
     <string name="offline_title">You’re offline</string>
-    <string name="offline_message">Regieren AI could not load. Check your connection and try again.</string>
+    <string name="offline_message">Regieren could not load. Check your connection and try again.</string>
     <string name="retry">Try again</string>
     <string name="download_complete">Download complete</string>
+    <string name="open_browser">Open in browser</string>
 </resources>

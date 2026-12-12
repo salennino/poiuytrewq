@@ -1,24 +1,7 @@
-import { eq } from "drizzle-orm";
-import { db } from "@/db";
-import { messages, sessions } from "@/db/schema";
-import { mapMessage } from "@/db/workspace";
-import { IMAGE_MODEL, LLM_KEY_CONFIGURED, LLM_OPENAI_URL, LLM_SETUP_MESSAGE, llmConnectionError, openAiHeaders } from "@/lib/llm";
-import { publicGatewayError } from "@/lib/public-error";
+import { IMAGE_MODEL, LLM_KEY_CONFIGURED, LLM_OPENAI_URL, llmConnectionError, openAiHeaders, OPENROUTER_API_KEY, OPENROUTER_IMAGE_MODEL, OPENROUTER_IMAGE_URL } from "@/lib/llm";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
-
-function gatewayError(raw: string, fallback: string) {
-  return publicGatewayError(raw, fallback);
-}
-
-function mimeFromBytes(bytes: Buffer): string {
-  if (bytes.length > 8 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return "image/png";
-  if (bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8) return "image/jpeg";
-  if (bytes.length > 12 && bytes.subarray(0, 4).toString() === "RIFF" && bytes.subarray(8, 12).toString() === "WEBP") return "image/webp";
-  if (bytes.length > 6 && bytes.subarray(0, 3).toString() === "GIF") return "image/gif";
-  return "image/png";
-}
 
 const sizeForRatio: Record<string, string> = {
   "1:1": "1024x1024",
@@ -28,100 +11,110 @@ const sizeForRatio: Record<string, string> = {
   "3:4": "864x1152",
 };
 
+function mimeFromBytes(bytes: Buffer): string {
+  if (bytes.length > 8 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return "image/png";
+  if (bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8) return "image/jpeg";
+  if (bytes.length > 12 && bytes.subarray(0, 4).toString() === "RIFF" && bytes.subarray(8, 12).toString() === "WEBP") return "image/webp";
+  return "image/png";
+}
+
+async function imageFromResult(result: Record<string, unknown>): Promise<string> {
+  const data = Array.isArray(result.data) ? result.data as Array<{ b64_json?: string; url?: string }> : [];
+  const item = data[0];
+  if (item?.b64_json) {
+    const bytes = Buffer.from(item.b64_json, "base64");
+    if (bytes.length > 20_000_000) throw new Error("The generated image is too large to save locally.");
+    return `data:${mimeFromBytes(bytes)};base64,${bytes.toString("base64")}`;
+  }
+  if (item?.url?.startsWith("data:image/")) return item.url;
+  if (item?.url?.startsWith("http://") || item?.url?.startsWith("https://")) {
+    const downloaded = await fetch(item.url, { cache: "no-store" });
+    if (!downloaded.ok) throw new Error("The generated image URL could not be downloaded.");
+    const bytes = Buffer.from(await downloaded.arrayBuffer());
+    if (bytes.length > 20_000_000) throw new Error("The generated image is too large to save locally.");
+    return `data:${mimeFromBytes(bytes)};base64,${bytes.toString("base64")}`;
+  }
+  throw new Error("The image provider returned no image data.");
+}
+
 export async function POST(request: Request) {
   try {
-    const body = await request.json() as {
-      prompt?: string; sessionId?: string; userMessageId?: string; assistantMessageId?: string;
-      aspectRatio?: string; refine?: boolean;
-    };
+    const body = await request.json() as { prompt?: string; sessionId?: string; userMessageId?: string; assistantMessageId?: string; aspectRatio?: string; refine?: boolean };
     const prompt = body.prompt?.trim();
     if (!prompt) return Response.json({ error: "Describe the image you want to generate." }, { status: 400 });
+
     const sessionId = body.sessionId || crypto.randomUUID();
     const userMessageId = body.userMessageId || crypto.randomUUID();
     const assistantMessageId = body.assistantMessageId || crypto.randomUUID();
     const aspectRatio = Object.hasOwn(sizeForRatio, String(body.aspectRatio)) ? String(body.aspectRatio) : "1:1";
-    const refine = body.refine !== false;
-    await db.insert(sessions).values({ id: sessionId, title: prompt.slice(0, 64), mode: "imagine", modelId: `FreeLLMAPI · ${aspectRatio}`, previewSnippet: prompt.slice(0, 180) })
-      .onConflictDoUpdate({ target: sessions.id, set: { mode: "imagine", modelId: `FreeLLMAPI · ${aspectRatio}`, previewSnippet: prompt.slice(0, 180), updatedAt: new Date() } });
-    await db.insert(messages).values({ id: userMessageId, sessionId, role: "user", mode: "imagine", content: prompt, modelId: `${aspectRatio} · ${refine ? "Refined" : "Direct"}` }).onConflictDoNothing();
-
-    const saveError = async (detail: string, status = 502) => {
-      const [row] = await db.insert(messages).values({ id: assistantMessageId, sessionId, role: "assistant", mode: "imagine", content: detail, modelId: "FreeLLMAPI Image Studio", isError: true }).onConflictDoNothing().returning();
-      return Response.json({ error: detail, message: row ? mapMessage(row) : null }, { status });
-    };
-
-    if (!LLM_KEY_CONFIGURED) return saveError(LLM_SETUP_MESSAGE, 503);
-
     let renderedPrompt = prompt;
-    try {
-      if (refine) {
-        const refinement = await fetch(`${LLM_OPENAI_URL}/chat/completions`, {
+
+    if (OPENROUTER_API_KEY) {
+      try {
+        const headers = {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${OPENROUTER_API_KEY}`,
+          "HTTP-Referer": process.env.OPENROUTER_SITE_URL?.trim() || "http://localhost:3000",
+          "X-Title": "Regieren",
+        };
+        const response = await fetch(OPENROUTER_IMAGE_URL, {
           method: "POST",
-          headers: { ...openAiHeaders(), "X-Session-Id": sessionId },
+          headers,
           body: JSON.stringify({
-            model: "auto",
-            stream: false,
-            temperature: 0.7,
-            max_tokens: 500,
-            messages: [
-              { role: "system", content: "You are an image art director. Rewrite the user's idea as one detailed generation prompt covering subject, composition, lighting, materials, lens or medium, color palette, and exclusions. Return only the prompt, without Markdown or commentary. Never add text or logos unless explicitly requested." },
-              { role: "user", content: prompt },
-            ],
+            model: OPENROUTER_IMAGE_MODEL,
+            prompt: `${renderedPrompt}\nAspect ratio: ${aspectRatio}.`,
+            n: 1,
+            size: sizeForRatio[aspectRatio],
+            response_format: "b64_json",
           }),
           signal: request.signal,
           cache: "no-store",
         });
-        if (!refinement.ok) return saveError(gatewayError(await refinement.text(), `Prompt refinement returned HTTP ${refinement.status}. Disable refinement to send the prompt directly.`), refinement.status);
-        const result = await refinement.json() as { choices?: Array<{ message?: { content?: string } }> };
-        const refined = result.choices?.[0]?.message?.content?.trim();
-        if (!refined) return saveError("Prompt refinement returned no prompt. Disable refinement or try again.");
-        renderedPrompt = refined.slice(0, 8000);
+        if (response.ok) {
+          const result = await response.json() as Record<string, unknown>;
+          const image = await imageFromResult(result);
+          const routed = response.headers.get("x-model") || OPENROUTER_IMAGE_MODEL;
+          return Response.json({
+            message: { id: assistantMessageId, sessionId, role: "assistant", mode: "imagine", content: `Generated with OpenRouter · ${aspectRatio}`, reasoning: "", modelId: `OpenRouter · ${routed}`, generatedImage: image, isError: false, createdAt: new Date().toISOString() },
+            sessionId,
+            userMessageId,
+          });
+        }
+      } catch (error) {
+        console.error("OpenRouter image generation failed, trying fallback:", error instanceof Error ? error.message : error);
       }
+    }
 
+    if (!LLM_KEY_CONFIGURED) {
+      return Response.json({ error: "Image generation is not configured. Set OPENROUTER_API_KEY or configure the FreeLLMAPI image service.", message: null, sessionId, userMessageId, assistantMessageId }, { status: 503 });
+    }
+
+    try {
+      const headers = openAiHeaders();
+      const model = IMAGE_MODEL !== "auto" ? IMAGE_MODEL : "auto";
       const response = await fetch(`${LLM_OPENAI_URL}/images/generations`, {
         method: "POST",
-        headers: { ...openAiHeaders(), "X-Session-Id": sessionId },
-        body: JSON.stringify({ model: IMAGE_MODEL, prompt: renderedPrompt, n: 1, size: sizeForRatio[aspectRatio], response_format: "b64_json" }),
+        headers: { ...headers, "X-Session-Id": sessionId },
+        body: JSON.stringify({ model, prompt: `${renderedPrompt}\nAspect ratio: ${aspectRatio}.`, n: 1, size: sizeForRatio[aspectRatio], response_format: "b64_json" }),
         signal: request.signal,
         cache: "no-store",
       });
-      if (!response.ok) return saveError(gatewayError(await response.text(), `FreeLLMAPI image generation returned HTTP ${response.status}. Enable an image model in the local gateway.`), response.status);
-      const result = await response.json() as { data?: Array<{ b64_json?: string; url?: string }> };
-      const item = result.data?.[0];
-      let image = "";
-      if (item?.b64_json) {
-        const bytes = Buffer.from(item.b64_json, "base64");
-        if (bytes.length > 20_000_000) return saveError("The generated image is too large to save in this workspace.");
-        image = `data:${mimeFromBytes(bytes)};base64,${bytes.toString("base64")}`;
-      } else if (item?.url?.startsWith("data:image/")) {
-        image = item.url;
-      } else if (item?.url?.startsWith("https://")) {
-        const download = await fetch(item.url, { signal: request.signal, cache: "no-store" });
-        if (!download.ok) return saveError("The image was generated but its provider URL could not be downloaded.");
-        const bytes = Buffer.from(await download.arrayBuffer());
-        if (bytes.length > 20_000_000) return saveError("The generated image is too large to save in this workspace.");
-        image = `data:${mimeFromBytes(bytes)};base64,${bytes.toString("base64")}`;
+      if (!response.ok) {
+        const detail = await response.text();
+        return Response.json({ error: detail || `FreeLLMAPI returned HTTP ${response.status}.`, message: null, sessionId, userMessageId, assistantMessageId }, { status: response.status });
       }
-      if (!image) return saveError("FreeLLMAPI returned no image data. Enable an image-capable model and try again.");
-      const routed = response.headers.get("x-routed-via") || IMAGE_MODEL;
-      const modelLabel = `FreeLLMAPI · ${routed}`;
-      const content = `Generated · ${aspectRatio} · ${sizeForRatio[aspectRatio]}${refine ? `\n\nRefined prompt: ${renderedPrompt}` : ""}`;
-      const [row] = await db.insert(messages).values({
-        id: assistantMessageId,
+      const result = await response.json() as Record<string, unknown>;
+      const image = await imageFromResult(result);
+      const routed = response.headers.get("x-model") || response.headers.get("x-routed-via") || model;
+      return Response.json({
+        message: { id: assistantMessageId, sessionId, role: "assistant", mode: "imagine", content: `Generated · ${aspectRatio}`, reasoning: "", modelId: `FreeLLMAPI · ${routed}`, generatedImage: image, isError: false, createdAt: new Date().toISOString() },
         sessionId,
-        role: "assistant",
-        mode: "imagine",
-        content,
-        modelId: modelLabel,
-        generatedImage: image,
-      }).returning();
-      await db.update(sessions).set({ modelId: modelLabel, previewSnippet: `Generated ${aspectRatio} image`, updatedAt: new Date() }).where(eq(sessions.id, sessionId));
-      return Response.json({ message: mapMessage(row), sessionId, userMessageId });
+        userMessageId,
+      });
     } catch (error) {
-      return saveError(llmConnectionError(error));
+      return Response.json({ error: llmConnectionError(error), message: null, sessionId, userMessageId, assistantMessageId }, { status: 502 });
     }
   } catch (error) {
-    console.error("Image generation failed:", error);
-    return Response.json({ error: "Image generation failed. Please try again later." }, { status: 500 });
+    return Response.json({ error: error instanceof Error ? error.message : "Image generation failed.", message: null }, { status: 500 });
   }
 }

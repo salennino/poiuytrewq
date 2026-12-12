@@ -1,6 +1,6 @@
 # Regieren AI
 
-Monochrome liquid-glass AI workspace with Chat, Regieren Code, Image Studio, persistent sessions, and an installable Android shell.
+A focused AI workspace with Regieren Chat, Regieren Code, Regieren Image, local storage, and an Android shell.
 
 ## Android app
 

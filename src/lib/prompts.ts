@@ -23,25 +23,25 @@ export const RESPONSE_STYLES: Record<ResponseStyle, { label: string; summary: st
 
 export const MODE_META: Record<AssistantMode, { label: string; title: string; subtitle: string; placeholder: string; eyebrow: string }> = {
   chat: {
-    label: "Chat",
+    label: "Regieren Chat",
     title: "Think it through.",
     subtitle: "Automatic model routing for research, decisions, writing, vision, and questions that do not fit in a template.",
     placeholder: "Ask anything, or drop in an image to analyze…",
-    eyebrow: "General intelligence",
+    eyebrow: "Regieren Chat",
   },
   code: {
-    label: "Code",
+    label: "Regieren Code",
     title: "Build the real thing.",
-    subtitle: "Claude Code-compatible engineering with a 100k output ceiling, implementation, debugging, and live HTML previews.",
+    subtitle: "Engineering with a 100k output ceiling, implementation, debugging, and live HTML previews.",
     placeholder: "Describe what you want to build or debug…",
     eyebrow: "Regieren Code",
   },
   imagine: {
-    label: "Imagine",
+    label: "Regieren Image",
     title: "Give ideas a form.",
-    subtitle: "Art-direct original images with precise ratios and optional prompt refinement through Image Studio.",
+    subtitle: "Create original images with precise ratios and optional prompt refinement.",
     placeholder: "Describe a scene, subject, light, and visual style…",
-    eyebrow: "Image Studio",
+    eyebrow: "Regieren Image",
   },
 };
 

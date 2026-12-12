@@ -1,7 +1,7 @@
 {
-  "name": "Regieren AI",
-  "short_name": "Regieren AI",
-  "description": "A monochrome liquid-glass AI workspace for chat, code, and images.",
+  "name": "Regieren",
+  "short_name": "Regieren",
+  "description": "A focused AI workspace for chat, code, and images.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#050505",

@@ -1,7 +1,3 @@
-import { desc, eq } from "drizzle-orm";
-import { db } from "@/db";
-import { messages, sessions } from "@/db/schema";
-import { mapMessage } from "@/db/workspace";
 import { RESPONSE_STYLES } from "@/lib/prompts";
 import type { AssistantMode, ResponseStyle } from "@/lib/types";
 import { anthropicHeaders, CHAT_MODEL, CODE_MODEL, LLM_BASE_URL, LLM_KEY_CONFIGURED, LLM_OPENAI_URL, LLM_SETUP_MESSAGE, llmConnectionError, openAiHeaders } from "@/lib/llm";
@@ -24,6 +20,7 @@ interface ChatRequestBody {
   userName?: string;
   attachmentName?: string;
   attachmentData?: string;
+  history?: Array<{ role?: string; content?: string; isError?: boolean }>;
 }
 
 function extractContent(data: Record<string, unknown>): { content: string; reasoning: string } {
@@ -72,35 +69,9 @@ export async function POST(request: Request) {
     return Response.json({ error: "Attachments must be images smaller than about 6 MB." }, { status: 400 });
   }
 
-  await db.insert(sessions).values({
-    id: sessionId,
-    title: prompt.replace(/\s+/g, " ").slice(0, 64),
-    mode,
-    modelId: model,
-    previewSnippet: prompt.slice(0, 180),
-  }).onConflictDoUpdate({
-    target: sessions.id,
-    set: { mode, modelId: model, previewSnippet: prompt.slice(0, 180), updatedAt: new Date() },
-  });
-
-  const history = await db.select().from(messages).where(eq(messages.sessionId, sessionId)).orderBy(desc(messages.createdAt)).limit(18);
-  await db.insert(messages).values({
-    id: userMessageId,
-    sessionId,
-    role: "user",
-    mode,
-    content: prompt,
-    modelId: model,
-    attachmentName: body.attachmentName?.slice(0, 180) || null,
-    attachmentData: body.attachmentData || null,
-  }).onConflictDoNothing();
-  if (!LLM_KEY_CONFIGURED) {
-    const [saved] = await db.insert(messages).values({ id: assistantMessageId, sessionId, role: "assistant", mode, content: LLM_SETUP_MESSAGE, modelId: model, isError: true }).onConflictDoNothing().returning();
-    return Response.json({ error: LLM_SETUP_MESSAGE, message: saved ? mapMessage(saved) : null }, { status: 503 });
-  }
-
+  const history = body.history ?? [];
   const systemDirective = mode === "code"
-    ? "You are Regieren Code, a senior software engineer working through a Claude Code-compatible gateway. Reason through architecture and edge cases, provide complete runnable implementations, and never invent APIs. For web prototypes, return one complete fenced html artifact that can run without a build step."
+    ? "You are Regieren Code, a senior software engineer. Reason through architecture and edge cases, provide complete runnable implementations, and never invent APIs. For web prototypes, return one complete fenced HTML artifact that can run without a build step."
     : "You are Regieren, a thoughtful general AI assistant. Use clear Markdown, be direct about uncertainty, and never fabricate sources or capabilities.";
   const systemPrompt = `${systemDirective}\n${RESPONSE_STYLES[style].directive}${body.userName?.trim() ? `\nAddress the user as ${body.userName.trim().slice(0, 60)} when natural.` : ""}`;
   const conversationMessages: Record<string, unknown>[] = history.reverse()
@@ -110,7 +81,7 @@ export async function POST(request: Request) {
   if (body.attachmentData) {
     if (mode === "code") {
       const match = /^data:(image\/(?:png|jpeg|webp|gif));base64,(.+)$/.exec(body.attachmentData);
-      if (!match) return Response.json({ error: "Claude Code attachments must be base64 PNG, JPEG, WebP, or GIF images." }, { status: 400 });
+      if (!match) return Response.json({ error: "Regieren Code attachments must be base64 PNG, JPEG, WebP, or GIF images." }, { status: 400 });
       currentContent = [
         { type: "text", text: prompt },
         { type: "image", source: { type: "base64", media_type: match[1], data: match[2] } },
@@ -153,45 +124,28 @@ export async function POST(request: Request) {
     });
   } catch (error) {
     const detail = llmConnectionError(error);
-    const [saved] = await db.insert(messages).values({ id: assistantMessageId, sessionId, role: "assistant", mode, content: detail, modelId: model, isError: true }).onConflictDoNothing().returning();
-    return Response.json({ error: detail, message: saved ? mapMessage(saved) : null }, { status: 502 });
+    return Response.json({ error: detail }, { status: 502 });
   }
 
   if (!upstream.ok) {
-    const detail = errorText(await upstream.text(), `FreeLLMAPI returned HTTP ${upstream.status}. Verify the local gateway, route mapping, and provider quota.`);
-    const [saved] = await db.insert(messages).values({ id: assistantMessageId, sessionId, role: "assistant", mode, content: detail, modelId: model, isError: true }).onConflictDoNothing().returning();
-    return Response.json({ error: detail, message: saved ? mapMessage(saved) : null }, { status: upstream.status });
+    let detail = "Regieren returned HTTP " + upstream.status + ". Verify the connection, route mapping, and provider quota.";
+    try {
+      const raw = await upstream.text();
+      detail = errorText(raw, "Regieren returned HTTP " + upstream.status + ". Verify the connection, route mapping, and provider quota.");
+    } catch {
+      // ignore, use default detail
+    }
+    return Response.json({ error: detail }, { status: upstream.status });
   }
 
   const encoder = new TextEncoder();
-  const provider = upstream.headers.get("x-routed-via") || upstream.headers.get("x-provider") || "FreeLLMAPI";
+  const provider = upstream.headers.get("x-routed-via") || upstream.headers.get("x-provider") || "Regieren";
   const resolvedModel = upstream.headers.get("x-model") || model;
   const modelLabel = `${resolvedModel} · ${provider}`;
   let fullContent = "";
   let fullReasoning = "";
   let saved = false;
   let closed = false;
-
-  const persistAssistant = async (isError = false) => {
-    if (saved) return null;
-    saved = true;
-    const content = fullContent || (isError ? "The response ended before any content was returned. Please retry or choose another model." : "");
-    if (!content && !fullReasoning) return null;
-    const [row] = await db.insert(messages).values({
-      id: assistantMessageId,
-      sessionId,
-      role: "assistant",
-      mode,
-      content,
-      reasoning: fullReasoning,
-      modelId: modelLabel,
-      isError,
-    }).onConflictDoUpdate({ target: messages.id, set: { content, reasoning: fullReasoning, isError, modelId: modelLabel } }).returning();
-    if (row) {
-      await db.update(sessions).set({ previewSnippet: (content || fullReasoning).replace(/```[\s\S]*?```/g, "[code]").slice(0, 180), updatedAt: new Date(), modelId: resolvedModel }).where(eq(sessions.id, sessionId));
-    }
-    return row ? mapMessage(row) : null;
-  };
 
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -205,13 +159,13 @@ export async function POST(request: Request) {
         if (contentType.includes("application/json") && !contentType.includes("text/event-stream")) {
           const raw = await upstream.text();
           const data = JSON.parse(raw) as Record<string, unknown>;
-          if (data.error) throw new Error(errorText(raw, "FreeLLMAPI returned an error."));
+          if (data.error) throw new Error(errorText(raw, "Regieren returned an error."));
           const delta = extractContent(data);
           fullContent += delta.content;
           fullReasoning += delta.reasoning;
           if (delta.content || delta.reasoning) send({ type: "delta", ...delta });
         } else {
-          if (!upstream.body) throw new Error("FreeLLMAPI returned an empty stream.");
+          if (!upstream.body) throw new Error("Regieren returned an empty stream.");
           const reader = upstream.body.getReader();
           const decoder = new TextDecoder();
           let buffer = "";
@@ -224,7 +178,7 @@ export async function POST(request: Request) {
             if (raw === "[DONE]") { reachedDone = true; return; }
             try {
               const data = JSON.parse(raw) as Record<string, unknown>;
-              if (data.error) throw new Error(errorText(raw, "FreeLLMAPI returned an error."));
+              if (data.error) throw new Error(errorText(raw, "Regieren returned an error."));
               const delta = extractContent(data);
               if (delta.content || delta.reasoning) {
                 fullContent += delta.content;
@@ -249,12 +203,10 @@ export async function POST(request: Request) {
           if (!reachedDone && buffer.trim()) consumeLine(buffer);
         }
         const isError = !fullContent && !fullReasoning;
-        const finalMessage = await persistAssistant(isError);
-        send({ type: isError ? "error" : "done", error: isError ? "No response content was returned. Please retry or switch models." : undefined, message: finalMessage });
+        send({ type: isError ? "error" : "done", error: isError ? "No response content was returned. Please retry or switch models." : undefined });
       } catch (error) {
         const aborted = request.signal.aborted || (error instanceof Error && error.name === "AbortError");
-        const finalMessage = await persistAssistant(!fullContent);
-        send({ type: "error", error: aborted ? "Generation stopped. Partial output was saved." : error instanceof Error ? error.message : "The streaming connection was interrupted.", message: finalMessage, stopped: aborted });
+        send({ type: "error", error: aborted ? "Generation stopped. Partial output was saved." : error instanceof Error ? error.message : "The streaming connection was interrupted." });
       } finally {
         if (!closed) {
           closed = true;
@@ -265,7 +217,6 @@ export async function POST(request: Request) {
     async cancel() {
       closed = true;
       try { await upstream.body?.cancel(); } catch { /* upstream already closed */ }
-      if (!saved && (fullContent || fullReasoning)) await persistAssistant(false);
     },
   });
 

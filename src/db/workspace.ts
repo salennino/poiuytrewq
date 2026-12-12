@@ -48,33 +48,61 @@ export function mapMessage(row: typeof messages.$inferSelect): ChatMessage {
 }
 
 export async function ensureSettings(): Promise<WorkspaceSettings> {
-  const existing = await db.select().from(workspaceSettings).where(eq(workspaceSettings.id, SETTINGS_ID)).limit(1);
-  const row = existing[0] ?? (await db.insert(workspaceSettings).values({ id: SETTINGS_ID }).returning())[0];
-  return {
-    userName: row.userName,
-    responseStyle: asStyle(row.responseStyle),
-    activeMode: asMode(row.activeMode),
-    selectedModelId: row.selectedModelId.startsWith("openrouter/") ? "auto" : row.selectedModelId,
-    temperature: row.temperature,
-    maxTokens: row.maxTokens,
-    codeMaxTokens: row.codeMaxTokens,
-    aspectRatio: row.aspectRatio,
-    refineImagePrompt: row.refineImagePrompt,
-    theme: asTheme(row.theme),
-  };
+  try {
+    const existing = await db.select().from(workspaceSettings).where(eq(workspaceSettings.id, SETTINGS_ID)).limit(1);
+    const row = existing[0] ?? (await db.insert(workspaceSettings).values({ id: SETTINGS_ID }).returning())[0];
+    return {
+      userName: row.userName,
+      responseStyle: asStyle(row.responseStyle),
+      activeMode: asMode(row.activeMode),
+      selectedModelId: row.selectedModelId.startsWith("openrouter/") ? "auto" : row.selectedModelId,
+      temperature: row.temperature,
+      maxTokens: row.maxTokens,
+      codeMaxTokens: row.codeMaxTokens,
+      imageMaxTokens: 50000,
+      aspectRatio: row.aspectRatio,
+      refineImagePrompt: row.refineImagePrompt,
+      theme: asTheme(row.theme),
+    };
+  } catch {
+    return {
+      userName: "User",
+      responseStyle: "balanced",
+      activeMode: "chat",
+      selectedModelId: "auto",
+      temperature: 0.7,
+      maxTokens: 4096,
+      codeMaxTokens: 450000,
+      imageMaxTokens: 50000,
+      aspectRatio: "1:1",
+      refineImagePrompt: true,
+      theme: "carbon",
+    };
+  }
 }
 
 export async function getBootstrap(): Promise<BootstrapData> {
-  const [settings, sessionRows] = await Promise.all([
-    ensureSettings(),
-    db.select().from(sessions).orderBy(desc(sessions.pinned), desc(sessions.updatedAt)).limit(100),
-  ]);
-  return { settings, sessions: sessionRows.map(mapSession) };
+  try {
+    const [settings, sessionRows] = await Promise.all([
+      ensureSettings(),
+      db.select().from(sessions).orderBy(desc(sessions.pinned), desc(sessions.updatedAt)).limit(100),
+    ]);
+    return { settings, sessions: sessionRows.map(mapSession) };
+  } catch {
+    return {
+      settings: await ensureSettings(),
+      sessions: [],
+    };
+  }
 }
 
 export async function getSessionMessages(sessionId: string): Promise<ChatMessage[]> {
-  const rows = await db.select().from(messages).where(eq(messages.sessionId, sessionId)).orderBy(asc(messages.createdAt));
-  return rows.map(mapMessage);
+  try {
+    const rows = await db.select().from(messages).where(eq(messages.sessionId, sessionId)).orderBy(asc(messages.createdAt));
+    return rows.map(mapMessage);
+  } catch {
+    return [];
+  }
 }
 
 export { SETTINGS_ID };

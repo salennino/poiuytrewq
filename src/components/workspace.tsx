@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent } from "react";
-import { AnimatePresence, LayoutGroup, motion, useReducedMotion, useScroll, useTransform } from "framer-motion";
+import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "framer-motion";
 import { ArrowDown, ArrowRight, ArrowUp, Aperture, Check, ChevronDown, Clipboard, Code2, Copy, Download, ImagePlus, Menu, MessageCircle, Paperclip, RefreshCw, Share2, SlidersHorizontal, Sparkles, Square, X } from "lucide-react";
 import { ASPECT_RATIOS, MODE_META, STARTER_PROMPTS } from "@/lib/prompts";
 import type { AiModel, AssistantMode, ChatMessage, SessionSummary, WorkerHealth, WorkspaceSettings } from "@/lib/types";
@@ -37,6 +37,7 @@ interface WorkspaceProps {
   onOpenModels: () => void;
   onOpenSettings: () => void;
   onOpenSidebar: () => void;
+  onOpenFolder: () => void;
   onPreview: (code: string) => void;
   onShare: () => void;
   onExport: () => void;
@@ -81,7 +82,7 @@ function MessageItem({ message, previousUser, onPreview, onRetry, onToast }: {
       {!isUser && <div className="assistant-avatar"><BrandMark size={28} /></div>}
       <div className="message-content">
         <div className="message-meta">
-          <span>{isUser ? "You" : message.mode === "code" ? "Regieren Code" : message.mode === "imagine" ? "Image Studio" : "Regieren"}</span>
+          <span>{isUser ? "You" : message.mode === "code" ? "Regieren Code" : message.mode === "imagine" ? "Regieren Image" : "Regieren Chat"}</span>
           {message.modelId && <small>{message.modelId}</small>}
         </div>
         {message.attachmentData && (
@@ -92,7 +93,7 @@ function MessageItem({ message, previousUser, onPreview, onRetry, onToast }: {
         )}
         {message.generatedImage ? (
           <div className="generated-image-wrap">
-            <img src={message.generatedImage} alt={message.content || "Generated in Regieren Image Studio"} className="generated-image" />
+            <img src={message.generatedImage} alt={message.content || "Generated with Regieren Image"} className="generated-image" />
             <div className="image-actions">
               <button type="button" onClick={() => downloadData(message.generatedImage!, `regieren-${message.id.slice(0, 8)}.${message.generatedImage?.startsWith("data:image/jpeg") ? "jpg" : message.generatedImage?.startsWith("data:image/webp") ? "webp" : "png"}`)}><Download size={14} />Download image</button>
               <button type="button" onClick={async () => { await copyText(message.content); onToast("Image details copied"); }}><Copy size={14} />Copy details</button>
@@ -128,7 +129,7 @@ export function Workspace(props: WorkspaceProps) {
   const {
     settings, models, modelsLoading, health, activeSession, messages, composer, attachment, isStreaming, isGenerating,
     onComposer, onAttachment, onClearAttachment, onSend, onStop, onRetry, onMode, onOpenModels, onOpenSettings,
-    onOpenSidebar, onPreview, onShare, onExport, onToast,
+    onOpenSidebar, onOpenFolder, onPreview, onShare, onExport, onToast,
   } = props;
   const scrollRef = useRef<HTMLDivElement>(null);
   const heroRef = useRef<HTMLElement>(null);
@@ -137,11 +138,6 @@ export function Workspace(props: WorkspaceProps) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const reduceMotion = useReducedMotion();
-  const { scrollYProgress } = useScroll({ container: scrollRef, target: heroRef, offset: ["start start", "end start"] });
-  const heroY = useTransform(scrollYProgress, [0, 1], [0, 150]);
-  const heroScale = useTransform(scrollYProgress, [0, 1], [1, .7]);
-  const heroRotate = useTransform(scrollYProgress, [0, 1], [0, 100]);
-  const heroOpacity = useTransform(scrollYProgress, [0, .8], [1, 0]);
   const routeLabel = settings.activeMode === "code" ? CODE_ROUTE_LABEL : settings.activeMode === "imagine" ? IMAGE_ROUTE_LABEL : AUTO_ROUTE_LABEL;
   const mode = settings.activeMode;
   const starters = useMemo(() => STARTER_PROMPTS.filter((prompt) => prompt.mode === mode), [mode]);
@@ -188,6 +184,11 @@ export function Workspace(props: WorkspaceProps) {
     window.setTimeout(focusComposer, 80);
   };
 
+  const heroY = 0;
+  const heroScale = 1;
+  const heroRotate = 0;
+  const heroOpacity = 1;
+
   return (
     <main className="workspace">
       <header className="workspace-topbar">
@@ -198,7 +199,7 @@ export function Workspace(props: WorkspaceProps) {
         <div className="topbar-actions">
           <button className="model-button" type="button" onClick={onOpenModels}>
             <span className={`status-dot ${health?.isOnline ? "online" : ""}`} />
-            <span><small>{modelsLoading ? "Scanning local gateway" : mode === "code" ? `${settings.codeMaxTokens.toLocaleString()} token ceiling` : "FreeLLMAPI routing"}</small><strong>{routeLabel}</strong></span>
+            <span><small>{modelsLoading ? "Scanning available models" : mode === "code" ? `${settings.codeMaxTokens.toLocaleString()} token ceiling` : mode === "imagine" ? "Regieren Image routing" : "Regieren Chat routing"}</small><strong>{routeLabel}</strong></span>
             <ChevronDown size={14} />
           </button>
           <button className="icon-button topbar-settings" type="button" onClick={onOpenSettings} aria-label="Response parameters"><SlidersHorizontal size={17} /></button>
@@ -305,9 +306,9 @@ export function Workspace(props: WorkspaceProps) {
           </div>
           <div className="composer-toolbar">
             <div className="composer-tools">
-              {mode !== "imagine" && <><input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={chooseFile} hidden /><button className="composer-tool" type="button" onClick={() => fileRef.current?.click()} disabled={busy}><Paperclip size={16} /><span>Attach</span></button></>}
+              {mode !== "imagine" && <><input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif,.zip,application/zip,.pdf,.doc,.docx,.txt,.md,.csv,.rtf,.odt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={chooseFile} hidden /><button className="composer-tool" type="button" onClick={() => fileRef.current?.click()} disabled={busy}><Paperclip size={16} /><span>Attach</span></button><button className="composer-tool" type="button" onClick={onOpenFolder} disabled={busy}><Code2 size={15} /><span>Open folder</span></button></>}
               <button className="composer-tool" type="button" onClick={onOpenSettings}><SlidersHorizontal size={15} /><span>{settings.responseStyle} · {settings.temperature.toFixed(1)}</span></button>
-              {mode === "code" && <span className="composer-capability"><Code2 size={14} />Claude route · {settings.codeMaxTokens.toLocaleString()} max</span>}
+              {mode === "code" && <span className="composer-capability"><Code2 size={14} />Regieren Code · {settings.codeMaxTokens.toLocaleString()} max</span>}
               {mode === "imagine" && <span className="composer-capability"><Aperture size={14} />{settings.aspectRatio} · {settings.refineImagePrompt ? "Refined" : "Direct"}</span>}
             </div>
             <div className="send-cluster"><span className="keyboard-hint">Enter to send</span>{busy ? <button className="send-button stop" type="button" onClick={onStop} aria-label="Stop generation"><Square size={14} fill="currentColor" /></button> : <button className="send-button" type="submit" disabled={!composer.trim() && !attachment} aria-label={mode === "imagine" ? "Generate image" : "Send message"}>{mode === "imagine" ? <Sparkles size={17} /> : <ArrowUp size={18} />}</button>}</div>

@@ -6,7 +6,6 @@ import android.content.ActivityNotFoundException
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
@@ -14,10 +13,12 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.DocumentsContract
 import android.util.Base64
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.DownloadListener
+import android.webkit.MimeTypeMap
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -25,7 +26,6 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.webkit.MimeTypeMap
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -52,6 +52,13 @@ class MainActivity : AppCompatActivity() {
         fileCallback = null
     }
 
+    private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        try { contentResolver.takePersistableUriPermission(uri, flags) } catch (_: Exception) { }
+        readProjectFolder(uri)
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -61,11 +68,6 @@ class MainActivity : AppCompatActivity() {
         swipeRefresh = findViewById(R.id.swipeRefresh)
         loadingView = findViewById(R.id.loadingView)
         errorView = findViewById(R.id.errorView)
-
-        // Load workspace from local storage - no backend URL required
-        // The web app handles offline mode and localStorage-based session persistence
-        val aboutBlankUrl = "data:text/html,<html><body><p>Loading Regieren AI...</p></html>"
-        webView.loadUrl(aboutBlankUrl)
 
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, false)
         webView.settings.apply {
@@ -88,7 +90,7 @@ class MainActivity : AppCompatActivity() {
         swipeRefresh.setColorSchemeColors(0xFFFFFFFF.toInt())
         swipeRefresh.setProgressBackgroundColorSchemeColor(0xFF202020.toInt())
         swipeRefresh.setOnRefreshListener {
-            if (isOnline()) webView.reload() else showOffline()
+            loadWorkspace("file:///android_asset/index.html")
         }
         webView.setOnScrollChangeListener { _, _, scrollY, _, _ ->
             swipeRefresh.isEnabled = scrollY == 0
@@ -120,13 +122,13 @@ class MainActivity : AppCompatActivity() {
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val url = request?.url ?: return false
-                // Always open external links since there's no workspace URL to restrict
-                openExternal(url)
-                return true
+                return if (url.scheme == "file") false else {
+                    openExternal(url)
+                    true
+                }
             }
 
-            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                // Always show loading since we load a data URL
+            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                 loadingView.visibility = View.VISIBLE
                 errorView.visibility = View.GONE
             }
@@ -154,8 +156,11 @@ class MainActivity : AppCompatActivity() {
             handleDownload(url, userAgent, contentDisposition, mimeType)
         })
 
-        findViewById<View>(R.id.retryButton).setOnClickListener { loadWorkspace("") }
-        findViewById<View>(R.id.browserButton).setOnClickListener { openExternal(Uri.EMPTY) }
+        findViewById<View>(R.id.retryButton).setOnClickListener { loadWorkspace("file:///android_asset/index.html") }
+        findViewById<View>(R.id.browserButton).setOnClickListener {
+            loadWorkspace("file:///android_asset/index.html")
+        }
+
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (webView.canGoBack()) webView.goBack() else {
@@ -165,22 +170,44 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
-        if (savedInstanceState != null) {
-            webView.restoreState(savedInstanceState)
-        } else {
-            loadWorkspace("")
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 101)
         }
+
+        webView.addJavascriptInterface(object : Any() {
+            @android.webkit.JavascriptInterface
+            fun notify(title: String, body: String) {
+                runOnUiThread { Toast.makeText(this@MainActivity, "$title — $body", Toast.LENGTH_LONG).show() }
+            }
+            @android.webkit.JavascriptInterface
+            fun requestProjectFolder() {
+                runOnUiThread { folderPicker.launch(null) }
+            }
+            @android.webkit.JavascriptInterface
+            fun requestNotifications() {
+                runOnUiThread {
+                    if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 102)
+                    }
+                }
+            }
+        }, "RegierenNative")
+
+        if (savedInstanceState != null) webView.restoreState(savedInstanceState)
+        else loadWorkspace("file:///android_asset/index.html")
     }
 
     private fun loadWorkspace(url: String) {
-        if (!isOnline()) {
-            showOffline()
-            return
-        }
         errorView.visibility = View.GONE
         loadingView.visibility = View.VISIBLE
         webView.visibility = View.VISIBLE
-        webView.loadUrl("data:text/html,<html><body><p>Loading Regieren AI...</p></html>")
+        webView.loadUrl(url)
+        loadingView.postDelayed({
+            if (loadingView.visibility == View.VISIBLE) {
+                loadingView.visibility = View.GONE
+                webView.visibility = View.VISIBLE
+            }
+        }, 6000)
     }
 
     private fun showOffline() {
@@ -292,8 +319,48 @@ class MainActivity : AppCompatActivity() {
         return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
+    private fun readProjectFolder(root: Uri) {
+        val parts = mutableListOf<String>()
+        fun visit(folderUri: Uri, prefix: String) {
+            if (parts.joinToString("\n").length > 300_000) return
+            val documentId = DocumentsContract.getDocumentId(folderUri)
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(root, documentId)
+            contentResolver.query(childrenUri, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE), null, null, null)?.use { cursor ->
+                val idIndex = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameIndex = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeIndex = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                while (cursor.moveToNext()) {
+                    if (parts.joinToString("\n").length > 300_000) break
+                    val id = cursor.getString(idIndex)
+                    val name = cursor.getString(nameIndex) ?: continue
+                    val mime = cursor.getString(mimeIndex) ?: ""
+                    val path = if (prefix.isBlank()) name else "$prefix/$name"
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        if (name != "node_modules" && name != ".git" && name != "build" && name != "dist") {
+                            visit(DocumentsContract.buildDocumentUriUsingTree(root, id), path)
+                        }
+                    } else if (name.matches(Regex("(?i).*\\.(txt|md|html?|css|js|jsx|ts|tsx|json|xml|ya?ml|env|kts?|java|py|php|c|cpp|h|sh|csv|rtf|odt)$"))) {
+                        val uri = DocumentsContract.buildDocumentUriUsingTree(root, id)
+                        try {
+                            contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
+                                val text = reader.readText().take(40_000)
+                                parts.add("--- $path ---\n$text")
+                            }
+                        } catch (_: Exception) { }
+                    }
+                }
+            }
+        }
+        visit(root, "")
+        val context = parts.joinToString("\n\n").take(300_000)
+        runOnUiThread {
+            val json = JSONObject.quote(context)
+            webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('regieren-project-folder',{detail:{text:$json}}))", null)
+        }
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
-        // No workspace URL to save state for - app loads data URL
+        webView.saveState(outState)
         super.onSaveInstanceState(outState)
     }
 

@@ -10,6 +10,7 @@ export interface WorkspaceSettings {
   temperature: number;
   maxTokens: number;
   codeMaxTokens: number;
+  imageMaxTokens: number;
   aspectRatio: string;
   refineImagePrompt: boolean;
   theme: ThemeName;

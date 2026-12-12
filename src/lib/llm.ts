@@ -38,3 +38,7 @@ export function llmConnectionError(error: unknown): string {
   if (error instanceof Error) console.error("LLM gateway connection failed:", error.message);
   return "The AI gateway is currently unreachable. Please try again later or contact the workspace administrator.";
 }
+
+export const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY?.trim() || "";
+export const OPENROUTER_IMAGE_URL = "https://openrouter.ai/api/v1/images/generations";
+export const OPENROUTER_IMAGE_MODEL = process.env.OPENROUTER_IMAGE_MODEL?.trim() || "google/gemini-2.5-flash-image-preview";

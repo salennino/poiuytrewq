@@ -18,7 +18,7 @@ function normalizeModel(value: unknown): AiModel | null {
   const outputModalities = Array.isArray(architecture.output_modalities) ? architecture.output_modalities : [];
   const modality = `${text(architecture.modality)} ${text(row.modality)} ${text(row.type)}`.toLowerCase();
   const idLower = id.toLowerCase();
-  const owner = text(row.owned_by || row.provider, "FreeLLMAPI");
+  const owner = text(row.owned_by || row.provider, "Regieren");
   const provider = owner.replace(/[-_]/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
   const context = Number(row.context_length ?? row.contextLength ?? row.context_window ?? limit.context ?? 0);
   const supportsVision = row.vision === true || modality.includes("image") || inputModalities.includes("image") ||
@@ -27,12 +27,12 @@ function normalizeModel(value: unknown): AiModel | null {
     id,
     name: text(row.name, id.split("/").pop()?.replace(/-/g, " ") || id),
     provider,
-    providers: ["freellmapi", owner.toLowerCase()],
+    providers: ["regieren", owner.toLowerCase()],
     contextLength: context > 0 ? context : null,
     supportsVision,
     description: text(row.description, outputModalities.includes("image")
-      ? "Connected image model available through your local FreeLLMAPI gateway."
-      : "Connected model available through your local FreeLLMAPI fallback chain.").slice(0, 220),
+      ? "Connected image model available through Regieren."
+      : "Connected model available through Regieren routing.").slice(0, 220),
   };
 }
 
@@ -48,22 +48,28 @@ export async function GET() {
       await response.body?.cancel();
       return Response.json({ error: response.status === 401 || response.status === 403 ? "The AI service could not authenticate. Contact the workspace administrator." : "The AI model catalog is temporarily unavailable." }, { status: response.status });
     }
-    const data = await response.json() as Record<string, unknown> | unknown[];
-    const container: Record<string, unknown> = Array.isArray(data) ? { data } : data;
+    let data: unknown;
+    try {
+      data = await response.json();
+    } catch {
+      await response.body?.cancel();
+      return Response.json({ error: "The AI model catalog could not be read." }, { status: 502 });
+    }
+    const container: Record<string, unknown> = Array.isArray(data) ? { data } : (data as Record<string, unknown>);
     const rawModels = [container.data, container.models, container.items].find(Array.isArray) as unknown[] | undefined;
     const models = (rawModels ?? []).map(normalizeModel).filter((model): model is AiModel => Boolean(model));
     const autoRoute: AiModel = {
       id: "auto",
       name: "Auto · available model",
-      provider: "FreeLLMAPI",
-      providers: ["freellmapi"],
+      provider: "Regieren",
+      providers: ["regieren"],
       contextLength: null,
       supportsVision: true,
       description: "Automatic routing across currently healthy models in your configured fallback chain. Chat and image requests use this route by default.",
     };
     const unique = [...new Map([autoRoute, ...models].map((model) => [model.id, model])).values()];
     unique.sort((a, b) => a.id === "auto" ? -1 : b.id === "auto" ? 1 : a.id.includes("claude") && !b.id.includes("claude") ? -1 : !a.id.includes("claude") && b.id.includes("claude") ? 1 : a.name.localeCompare(b.name));
-    const imageModels = unique.filter((model) => /image|flux|imagen|banana|dall/i.test(model.id)).map((model) => model.id);
+    const imageModels = unique.filter((model) => /gemini.*(image|banana)|imagen|image|flux|banana|dall/i.test(`${model.id} ${model.name} ${model.description}`)).map((model) => model.id);
     const catalog: ModelCatalog = { models: unique, imageModels, count: unique.length };
     return Response.json(catalog, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {

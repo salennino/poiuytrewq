@@ -8,17 +8,11 @@ Installable native Android shell for the Regieren AI workspace.
 - **Target:** API 36
 - **Stack:** Kotlin, AndroidX WebView, SwipeRefreshLayout, DownloadManager
 
-The app loads the real deployed Next.js workspace. It does not contain the LLM key or duplicate the assistant backend. All credentials remain server-side.
+The app is serverless and loads its interface directly from bundled Android assets. No deployed server URL is required. API credentials are entered in first-run setup and stored locally on the phone.
 
-## Configure the workspace URL
+## Compile locally
 
-The default placeholder deliberately shows a configuration screen instead of failing silently. Set a deployed HTTPS URL in `android/local.properties`:
-
-```properties
-regierenServerUrl=https://your-regieren-domain.example
-```
-
-Then open `android/` in Android Studio and run the app, or compile locally:
+Open `android/` in Android Studio and run the app, or compile locally:
 
 ```bash
 cd android
@@ -32,10 +26,8 @@ The debug APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`.
 Workflow: `.github/workflows/build-android.yml`
 
 1. Push the project to GitHub.
-2. In **Settings → Secrets and variables → Actions → Variables**, add:
-   - `REGIEREN_SERVER_URL` = the public HTTPS URL of the deployed Regieren Next.js server.
-3. Open **Actions → Build Regieren AI Android → Run workflow**.
-4. Download **Regieren-AI-debug-apk** from the completed run.
+2. Open **Actions → Build Regieren AI Android → Run workflow**.
+3. Download **Regieren-AI-debug-apk** from the completed run.
 
 The workflow also compiles automatically after changes under `android/` on `main` or a pull request.
 

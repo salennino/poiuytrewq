@@ -10,12 +10,13 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # Add these as repo secrets: Settings -> Secrets and variables -> Actions
-      NEXT_PUBLIC_LLM_BASE_URL: ${{ secrets.NEXT_PUBLIC_LLM_BASE_URL }}
-      NEXT_PUBLIC_LLM_API_KEY: ${{ secrets.NEXT_PUBLIC_LLM_API_KEY }}
-      NEXT_PUBLIC_REGIEREN_CODE_MODEL: claude-sonnet-4-5
-      NEXT_PUBLIC_REGIEREN_CHAT_MODEL: auto
-      NEXT_PUBLIC_REGIEREN_IMAGE_MODEL: auto
-      DATABASE_URL: ${{ secrets.DATABASE_URL || 'postgresql://postgres:postgres@127.0.0.1:5432/app_db' }}
+      LLM_BASE_URL: ${{ secrets.LLM_BASE_URL || 'http://127.0.0.1:31415' }}
+      LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+      REGIEREN_CODE_MODEL: claude-sonnet-4-5
+      REGIEREN_CHAT_MODEL: auto
+      REGIEREN_IMAGE_MODEL: auto
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      OPENROUTER_IMAGE_MODEL: google/gemini-2.5-flash-image-preview
     steps:
       - name: Checkout
         uses: actions/checkout@v4

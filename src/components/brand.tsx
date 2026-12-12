@@ -14,7 +14,7 @@ export function Wordmark({ compact = false }: { compact?: boolean }) {
   return (
     <div className="wordmark">
       <BrandMark size={compact ? 27 : 31} />
-      {!compact && <><span>REGIEREN AI</span><small>LIQUID / 03</small></>}
+      {!compact && <><span>REGIEREN</span><small>AI / 3.0</small></>}
     </div>
   );
 }

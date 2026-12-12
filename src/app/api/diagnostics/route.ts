@@ -7,7 +7,7 @@ function baseHealth(): WorkerHealth {
   return {
     isOnline: false,
     keyConfigured: LLM_KEY_CONFIGURED,
-    providerName: "FreeLLMAPI",
+    providerName: "Regieren",
     codeModel: CODE_MODEL,
     chatModel: CHAT_MODEL,
     imageModels: [],
